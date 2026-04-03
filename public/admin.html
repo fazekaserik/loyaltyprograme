@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin · Loyalty Card</title>
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    body { justify-content: flex-start; padding-top: 32px; }
+    .admin-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+    .admin-header .dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: var(--brand);
+    }
+  </style>
+</head>
+<body>
+
+  <div class="admin-wrap">
+    <div class="admin-header">
+      <div class="dot"></div>
+      <h1 class="admin-title" style="margin:0">Merchant Admin</h1>
+    </div>
+
+    <!-- Lookup card -->
+    <div class="admin-card">
+      <h2>Look up customer</h2>
+      <div class="field-group">
+        <input
+          type="text"
+          id="input-uid"
+          placeholder="Customer ID (e.g. 3F9A12BC)"
+          autocomplete="off"
+          spellcheck="false"
+          autocapitalize="characters"
+        />
+        <button class="btn-primary" id="btn-lookup">Look up</button>
+      </div>
+      <div id="lookup-result"></div>
+    </div>
+
+    <!-- Actions card — hidden until user is loaded -->
+    <div class="admin-card" id="actions-card" style="display:none">
+      <h2>Actions</h2>
+      <button class="btn-primary" id="btn-add-stamp">＋ Add Stamp</button>
+      <button class="btn-secondary" id="btn-redeem">Redeem Reward 🎁</button>
+      <div id="action-result"></div>
+    </div>
+
+  </div>
+
+  <div id="toast"></div>
+
+  <script src="admin.js"></script>
+</body>
+</html>

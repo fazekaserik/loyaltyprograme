@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#6B3A2A" id="theme-meta" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Loyalty Card</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- Push notification prompt -->
+  <div class="notif-banner hidden" id="notif-banner">
+    <span class="notif-icon">🔔</span>
+    <div class="notif-text">
+      <strong>Stay in the loop</strong>
+      Get reminders when you're close to a reward.
+    </div>
+    <button class="btn-notif" id="btn-enable-notif">Enable</button>
+  </div>
+
+  <!-- Card container -->
+  <div id="card-mount">
+    <div class="loading-state">
+      <div class="spinner"></div>
+      Loading your card…
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <!-- Barcode library -->
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
