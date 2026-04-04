@@ -5,6 +5,7 @@ const STAMP_ICONS = {
   tea:    '🍵',
   cake:   '🎂',
 };
+const POLL_INTERVAL_MS = 10_000; // refresh stamp count every 10 s
 
 /* ─── State ───────────────────────────────────────────────── */
 let state = {
@@ -13,6 +14,7 @@ let state = {
   merchant: null,
   points: 0,
 };
+let pollTimer = null;
 
 /* ─── Init ────────────────────────────────────────────────── */
 async function init() {
@@ -22,15 +24,11 @@ async function init() {
   // Load merchant config
   try {
     const res = await fetch(`/merchant/${state.merchantId}`);
-    if (!res.ok) {
-      showError('Unknown merchant. Check your QR code.');
-      return;
-    }
+    if (!res.ok) { showError('Unknown merchant. Check your QR code.'); return; }
     state.merchant = await res.json();
     applyBrandColors(state.merchant);
   } catch {
-    showError('Could not connect to server.');
-    return;
+    showError('Could not connect to server.'); return;
   }
 
   // Load or create user
@@ -38,19 +36,16 @@ async function init() {
   if (state.userId) {
     const ok = await loadUser();
     if (!ok) {
-      // Stale ID — create fresh
       localStorage.removeItem(`loyalty_uid_${state.merchantId}`);
       state.userId = null;
     }
   }
-
-  if (!state.userId) {
-    await createUser();
-  }
+  if (!state.userId) await createUser();
 
   renderCard();
-  setupPushNotifications();
+  startPolling();
   registerServiceWorker();
+  setupPushNotifications();
 }
 
 /* ─── API ─────────────────────────────────────────────────── */
@@ -73,21 +68,49 @@ async function loadUser() {
     const data = await res.json();
     state.points = data.points;
     return true;
-  } catch {
-    return false;
-  }
+  } catch { return false; }
 }
 
+/* ─── Live Polling ────────────────────────────────────────── */
+function startPolling() {
+  pollTimer = setInterval(async () => {
+    try {
+      const res = await fetch(`/user/${state.userId}`);
+      if (!res.ok) return;
+      const data = await res.json();
+
+      if (data.points !== state.points) {
+        const prev = state.points;
+        state.points = data.points;
+        renderCard(data.points > prev, prev); // animate new stamps
+        if (data.points > prev) showToast(`+${data.points - prev} stamp${data.points - prev > 1 ? 's' : ''} added! ☕`);
+      }
+    } catch { /* network blip — ignore */ }
+  }, POLL_INTERVAL_MS);
+}
+
+// Pause polling when tab is hidden, resume when visible
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    clearInterval(pollTimer);
+  } else {
+    // Immediate refresh on tab focus, then resume interval
+    loadUser().then(() => renderCard());
+    startPolling();
+  }
+});
+
 /* ─── Render ──────────────────────────────────────────────── */
-function renderCard(animateStamp = false, prevPoints = 0) {
+function renderCard(animateNewStamps = false, prevPoints = 0) {
   const m = state.merchant;
   const total = m.stampsNeeded;
-  const points = Math.min(state.points, total);
-  const pct = Math.round((points / total) * 100);
+  const cyclePoints = state.points % total || (state.points > 0 && state.points % total === 0 ? total : 0);
+  const displayPoints = Math.min(cyclePoints, total);
+  const pct = Math.round((displayPoints / total) * 100);
   const icon = STAMP_ICONS[m.icon] || '⭐';
   const rewardsEarned = Math.floor(state.points / total);
 
-  const stampsHtml = buildStampsHtml(points, total, icon, animateStamp, prevPoints);
+  const prevCycle = prevPoints % total || (prevPoints > 0 && prevPoints % total === 0 ? total : 0);
 
   const html = `
     <div class="card">
@@ -101,12 +124,12 @@ function renderCard(animateStamp = false, prevPoints = 0) {
 
       <div class="card-stamps">
         <div class="stamps-grid" id="stamps-grid">
-          ${stampsHtml}
+          ${buildStampsHtml(displayPoints, total, icon, animateNewStamps, prevCycle)}
         </div>
       </div>
 
       <div class="card-progress">
-        <div class="progress-count">${points} <span style="font-size:16px;font-weight:500;color:var(--text-secondary)">/ ${total}</span></div>
+        <div class="progress-count">${displayPoints}<span style="font-size:16px;font-weight:500;color:var(--text-secondary)"> / ${total}</span></div>
         <div class="progress-label">stamps collected</div>
         <div class="progress-bar-wrap">
           <div class="progress-bar-fill" style="width:${pct}%"></div>
@@ -135,17 +158,17 @@ function renderCard(animateStamp = false, prevPoints = 0) {
   drawBarcode();
 }
 
-function buildStampsHtml(points, total, icon, animateStamp, prevPoints) {
+function buildStampsHtml(points, total, icon, animateNew, prevPoints) {
   let html = '';
   for (let i = 0; i < total; i++) {
-    const isLast = i === total - 1;
-    if (isLast) {
+    if (i === total - 1) {
+      // Last slot = reward stamp
       const unlocked = points >= total;
-      html += `<div class="stamp reward-stamp ${unlocked ? 'unlocked' : ''}">FREE<br>${icon}</div>`;
+      html += `<div class="stamp reward-stamp${unlocked ? ' unlocked' : ''}">FREE<br>${icon}</div>`;
     } else {
       const filled = i < points;
-      const justFilled = animateStamp && i >= prevPoints && i < points;
-      html += `<div class="stamp ${filled ? 'filled' : ''} ${justFilled ? 'just-filled' : ''}">
+      const justFilled = animateNew && i >= prevPoints && i < points;
+      html += `<div class="stamp${filled ? ' filled' : ''}${justFilled ? ' just-filled' : ''}">
         <span class="stamp-icon">${filled ? icon : ''}</span>
       </div>`;
     }
@@ -156,10 +179,9 @@ function buildStampsHtml(points, total, icon, animateStamp, prevPoints) {
 function drawBarcode() {
   const el = document.getElementById('barcode');
   if (!el || typeof JsBarcode === 'undefined') return;
-  // Use a safe, padded version of the UUID for the barcode
-  const barcodeValue = state.userId.replace(/-/g, '').slice(0, 16).toUpperCase();
+  const val = state.userId.replace(/-/g, '').slice(0, 16).toUpperCase();
   try {
-    JsBarcode(el, barcodeValue, {
+    JsBarcode(el, val, {
       format: 'CODE128',
       width: 2,
       height: 60,
@@ -167,9 +189,7 @@ function drawBarcode() {
       margin: 0,
       lineColor: '#1C1C1E',
     });
-  } catch (e) {
-    el.style.display = 'none';
-  }
+  } catch { el.style.display = 'none'; }
 }
 
 function applyBrandColors(merchant) {
@@ -182,12 +202,19 @@ function applyBrandColors(merchant) {
 /* ─── Push Notifications ──────────────────────────────────── */
 async function setupPushNotifications() {
   if (!('Notification' in window) || !('serviceWorker' in navigator)) return;
-  if (Notification.permission === 'granted') return; // already subscribed
+
+  if (Notification.permission === 'granted') {
+    // Already granted — silently subscribe in the background
+    await subscribeToPush();
+    return;
+  }
+
   if (Notification.permission === 'denied') return;
 
-  // Show banner after a short delay
+  // Show prompt banner after 2 s
   setTimeout(() => {
-    document.getElementById('notif-banner').classList.remove('hidden');
+    const banner = document.getElementById('notif-banner');
+    if (banner) banner.classList.remove('hidden');
   }, 2000);
 
   document.getElementById('btn-enable-notif').addEventListener('click', async () => {
@@ -202,7 +229,8 @@ async function subscribeToPush() {
     const { key } = await fetch('/vapid-public-key').then(r => r.json());
     if (!key) return;
 
-    const sub = await reg.pushManager.subscribe({
+    const existing = await reg.pushManager.getSubscription();
+    const sub = existing ?? await reg.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(key),
     });
@@ -213,7 +241,7 @@ async function subscribeToPush() {
       body: JSON.stringify({ user_id: state.userId, subscription: sub }),
     });
 
-    showToast('Notifications enabled ✓');
+    if (!existing) showToast('Notifications enabled ✓');
   } catch (err) {
     console.warn('Push subscription failed:', err);
   }
@@ -229,7 +257,7 @@ async function registerServiceWorker() {
 }
 
 /* ─── Helpers ─────────────────────────────────────────────── */
-function showToast(msg, duration = 2500) {
+function showToast(msg, duration = 2800) {
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.classList.add('show');
@@ -237,9 +265,8 @@ function showToast(msg, duration = 2500) {
 }
 
 function showError(msg) {
-  document.getElementById('card-mount').innerHTML = `
-    <div class="loading-state">${escHtml(msg)}</div>
-  `;
+  document.getElementById('card-mount').innerHTML =
+    `<div class="loading-state">${escHtml(msg)}</div>`;
 }
 
 function escHtml(str) {
